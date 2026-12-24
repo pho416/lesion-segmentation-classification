@@ -174,11 +174,12 @@ def load_dataset(name):
     if not os.path.isfile(cache):
         X, M, rows = _build(name)
         os.makedirs(PROCESSED, exist_ok=True)
-        np.savez(cache + ".tmp.npz", X=X, M=M, **{k: np.array([r[k] for r in rows]) for k in ("file", "class", "split", "group")})
+        np.savez(cache + ".tmp.npz", X=X, M=M, files=np.array([r["file"] for r in rows]),
+                 **{k: np.array([r[k] for r in rows]) for k in ("class", "split", "group")})
         os.replace(cache + ".tmp.npz", cache)
     z = np.load(cache, allow_pickle=False)
     classes = DATASETS[name]["classes"]
-    d = {"X": z["X"], "M": z["M"], "FILES": z["file"].astype(str), "GROUP": z["group"].astype(str),
+    d = {"X": z["X"], "M": z["M"], "FILES": z["files"].astype(str), "GROUP": z["group"].astype(str),
          "Y": np.array([classes.index(c) for c in z["class"].astype(str)])}
     split = z["split"].astype(str)
     d["IDX"] = {s: np.where(split == s)[0] for s in ("train", "val", "test")}
