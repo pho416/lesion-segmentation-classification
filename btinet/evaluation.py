@@ -11,6 +11,7 @@ from .protocol import CUDA, DEV, amp
 
 EVAL_BATCH = 32
 THR = 0.5
+LOGIT_STEP = 0.1  # the logits of the masks are saved as int8 multiples of this
 _STRUCT = generate_binary_structure(2, 1)
 
 
@@ -100,11 +101,20 @@ def test_metrics(seg_prob, clf_prob, masks, y, files, classes):
     return df, s, cm
 
 
-def evaluate(model, X, M, Y, classes, files, groups, out, name="test"):
+def quantised_logits(p):
+    """int8 multiples of LOGIT_STEP, positive exactly where p > THR."""
+    p = np.clip(p.astype(np.float64), 1e-9, 1 - 1e-9)
+    z = np.clip(np.round((np.log(p) - np.log1p(-p)) / LOGIT_STEP), -127, 127)
+    return np.where(p > THR, np.maximum(z, 1), np.minimum(z, 0)).astype(np.int8)
+
+
+def evaluate(model, X, M, Y, classes, files, groups, out, name="test", save_masks=False):
     """Metrics of one split; writes the per-image predictions and the confusion matrix to out/."""
     seg, clf = predict(model, X)
     df, s, cm = test_metrics(seg, clf, M[:, 0].cpu().numpy() > 0, Y.cpu().numpy(), files, classes)
     df["group"] = groups
+    if save_masks:
+        np.savez_compressed(os.path.join(out, name + "_masks.npz"), files=np.array(files), logit=quantised_logits(seg))
     df.to_csv(os.path.join(out, name + "_predictions.csv"), index=False)
     pd.DataFrame(cm, index=classes, columns=classes).to_csv(os.path.join(out, name + "_confusion.csv"))
     return s

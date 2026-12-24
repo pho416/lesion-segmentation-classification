@@ -1,11 +1,13 @@
 """Compared methods: training and testing of one run, under the protocol of BTI-Net.
 
-    python train_compared.py <BUSI|BRISC|HAM10000> <method> <seed> <output folder>
+    python train_compared.py <BUSI|BRISC|HAM10000> <method> <seed> <output folder> [fold]
 
 method: mtan, mti_net, densemtl, mtanet, mtl_oca, aiw, dynunet, dynunet_pcgrad, dynunet_cagrad,
+        dynunet_dice, dynunet_gate, dynunet_dice_gate,
         dynunet_guided, dynunet_diag, dynunet_guided_diag, dynunet_guided_control (multi-task methods);
         unet, att_unet, unet_pp, transunet, swin_unet, missformer, stl_seg, stl_clf,
         dynunet_seg, dynunet_clf (references).
+fold: 0-4, one fold of splits/<dataset>_folds.csv instead of the usual partition (BUSI only).
 """
 import os
 import sys
@@ -19,12 +21,13 @@ from analysis.grad_conflict import GradientConflict
 from btinet import evaluation as ev
 from btinet import protocol as pr
 from btinet.common import DATASETS, ROOT, save_json
+from btinet.data import fold_index
 from methods import diagnosis_reader, multitask, references
 from methods.gradient_combination import CombinedBackward
 
 
-def main(ds, method, seed, out):
-    seed = int(seed)
+def main(ds, method, seed, out, fold=None):
+    seed, fold = int(seed), None if fold is None else int(fold)
     os.makedirs(out, exist_ok=True)
     pr.seed_everything(seed)
     if method in multitask.LABEL:
@@ -32,11 +35,15 @@ def main(ds, method, seed, out):
     else:
         build, label, tasks = references.build, references.LABEL[method], references.TASKS[method]
     classes = DATASETS[ds]["classes"]
+    if multitask.VARIANT.get(method, {}).get("gate") is not None and DATASETS[ds]["empty"] != classes[multitask.HEALTHY]:
+        raise SystemExit(method + " needs a data set whose first class is the healthy one: BUSI")
     d = pr.load(ds)
+    if fold is not None:
+        d["IDX"] = fold_index(ds, d["FILES"], fold)
     tr, va, te = (np.asarray(d["IDX"][s]) for s in ("train", "val", "test"))
     Xg, Mg, Yg = pr.training_set(d, seed)
     Xv, Mv, Yv = ev.to_device(d, va)
-    print("%s %s seed %d | train %d (x4 = %d), val %d, test %d" % (ds, label, seed, len(tr), len(Xg), len(va), len(te)), flush=True)
+    print("%s %s seed %d%s | train %d (x4 = %d), val %d, test %d" % (ds, label, seed, "" if fold is None else " fold %d" % fold, len(tr), len(Xg), len(va), len(te)), flush=True)
     model = build(method, len(classes)).to(pr.DEV)
     if pr.CUDA:
         model = model.to(memory_format=torch.channels_last)
@@ -45,7 +52,8 @@ def main(ds, method, seed, out):
         shuffled = model.diagnosis == "shuffled"
         # training_set shuffles four copies of the training images with this permutation
         source = np.random.RandomState(seed).permutation(len(Xg)) % len(tr) if shuffled else None
-        path = os.path.join(ROOT, "results", "readers", ds, "seed%d%s.pt" % (seed, "_shuffled" if shuffled else ""))
+        path = os.path.join(ROOT, "results", "readers", ds, "seed%d%s%s.pt" % (
+            seed, "" if fold is None else "_fold%d" % fold, "_shuffled" if shuffled else ""))
         reader = diagnosis_reader.get_reader(path, Xg, Mg, Yg, len(classes), seed, source)
         model.set_reader(reader)
         print("Reader%s: balanced accuracy %.1f on the validation images with their true masks"
@@ -62,7 +70,8 @@ def main(ds, method, seed, out):
     conflict = GradientConflict(model, Xg, Mg, Yg) if hasattr(model, "shared_parameters") and len(tasks) == 2 else None
 
     def val(mdl):
-        return {**ev.val_metrics(mdl, Xv, Mv, Yv, tasks), **(conflict() if conflict else {})}
+        return {**ev.val_metrics(mdl, Xv, Mv, Yv, tasks), **(conflict() if conflict else {}),
+                **(mdl.monitor() if hasattr(mdl, "monitor") else {})}
 
     step_c = pr.Compiled(step)
     t0 = time.time()
@@ -75,8 +84,9 @@ def main(ds, method, seed, out):
         calib = {k: [float(v) for v in vals] for k, vals in model.calibrate(d["X"][tr], 24).items()}
     ev.evaluate(model, Xv, Mv, Yv, classes, list(d["FILES"][va]), d["GROUP"][va], out, "val")
     Xt, Mt, Yt = ev.to_device(d, te)
-    test = ev.evaluate(model, Xt, Mt, Yt, classes, list(d["FILES"][te]), d["GROUP"][te], out)
-    res = {"dataset": ds, "method": method, "label": label, "tasks": list(tasks), "seed": seed, **info,
+    test = ev.evaluate(model, Xt, Mt, Yt, classes, list(d["FILES"][te]), d["GROUP"][te], out,
+                       save_masks=fold is not None)
+    res = {"dataset": ds, "method": method, "label": label, "tasks": list(tasks), "seed": seed, "fold": fold, **info,
            "n": {"train": int(len(tr)), "val": int(len(va)), "test": int(len(te))},
            "validation": ev.val_metrics(model, Xv, Mv, Yv, tasks), "aiw_calibration": calib, "test": test,
            "complexity": ev.complexity(model), "minutes": round((time.time() - t0) / 60, 1)}
@@ -87,4 +97,4 @@ def main(ds, method, seed, out):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:5])
+    main(*sys.argv[1:6])

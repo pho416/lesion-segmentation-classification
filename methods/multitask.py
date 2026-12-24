@@ -14,11 +14,16 @@ from .dynunet import DynUNet
 LABEL = {"mtan": "MTAN", "mti_net": "MTI-Net", "densemtl": "DenseMTL",
          "mtanet": "MTANet", "mtl_oca": "MTL-OCA", "aiw": "AIW", "dynunet": "DynU-Net",
          "dynunet_pcgrad": "DynU-Net + PCGrad", "dynunet_cagrad": "DynU-Net + CAGrad",
+         "dynunet_dice": "DynU-Net + batch Dice", "dynunet_gate": "DynU-Net + soft gate",
+         "dynunet_dice_gate": "DynU-Net + batch Dice + soft gate",
          "dynunet_guided": "DynU-Net + mask guidance", "dynunet_diag": "DynU-Net + diagnosis loss",
          "dynunet_guided_diag": "DynU-Net + mask guidance + diagnosis loss",
          "dynunet_guided_control": "DynU-Net + mask guidance + control loss (shuffled classes)"}
 COMBINE = {"dynunet_pcgrad": "pcgrad", "dynunet_cagrad": "cagrad"}  # rule of methods/gradient_combination.py
-VARIANT = {"dynunet_guided": {"guided": True}, "dynunet_diag": {"diagnosis": "true"},
+HEALTHY = 0  # index of the healthy class; the gated variants are for BUSI
+VARIANT = {"dynunet_dice": {"batch_dice": True}, "dynunet_gate": {"gate": HEALTHY},
+           "dynunet_dice_gate": {"batch_dice": True, "gate": HEALTHY},
+           "dynunet_guided": {"guided": True}, "dynunet_diag": {"diagnosis": "true"},
            "dynunet_guided_diag": {"guided": True, "diagnosis": "true"},
            "dynunet_guided_control": {"guided": True, "diagnosis": "shuffled"}}
 SHARED = "tf_efficientnet_b4.aa_in1k"

@@ -16,12 +16,37 @@ import numpy as np
 from .common import DATASETS, PROCESSED, RAW, SPLITS
 
 READ_SIZE = 320
+N_FOLDS = 5
 IMG_EXT = (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff")
 
 
 def read_partition(name):
     with open(os.path.join(SPLITS, name.lower() + "_partitions.csv"), newline="") as f:
         return list(csv.DictReader(f))
+
+
+def make_folds(rows, seed=42):
+    """Five-fold cross-validation over all images: {file: split} for each fold. Every image is in the test part of
+    exactly one fold; a sixth of the rest is the validation part. Stratified by class, duplicate groups kept together."""
+    from sklearn.model_selection import StratifiedGroupKFold
+    y, g = np.array([r["class"] for r in rows]), np.array([r["group"] for r in rows])
+    folds = []
+    for k, (rest, te) in enumerate(StratifiedGroupKFold(N_FOLDS, shuffle=True, random_state=seed).split(y, y, g)):
+        _, va = next(StratifiedGroupKFold(6, shuffle=True, random_state=seed + k).split(y[rest], y[rest], g[rest]))
+        split = np.full(len(rows), "train", dtype="<U5")
+        split[te], split[rest[va]] = "test", "val"
+        folds.append(split)
+    return folds
+
+
+def fold_index(name, files, fold):
+    """The train, val and test indices of one fold, from splits/<name>_folds.csv."""
+    with open(os.path.join(SPLITS, name.lower() + "_folds.csv"), newline="") as f:
+        part = {r["file"]: r["fold%d" % fold] for r in csv.DictReader(f)}
+    if set(part) != set(files):
+        raise RuntimeError("the folds of %s do not match its images" % name)
+    split = np.array([part[f] for f in files])
+    return {s: np.where(split == s)[0] for s in ("train", "val", "test")}
 
 
 def _walk(root):

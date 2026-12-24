@@ -9,7 +9,15 @@ numbers below are those of the paper. Runs under the shared protocol (btinet/pro
 With tasks=("seg",) or ("clf",) the same network is trained on that task alone: the single-task references from which
 analysis/measure_transfer.py measures negative transfer.
 
-Two additions of ours, off by default:
+Additions of ours, off by default:
+batch_dice=True the Dice term is computed over the whole batch. Per image with eps = 1e-6 it is constant (about 1) on a
+                healthy image whatever is drawn there, so it cannot teach the network to draw nothing (Tilborghs et
+                al., "The Dice loss in the context of missing or empty labels", MICCAI 2022, who propose this repair).
+gate=c          c: index of the healthy class. The classifier's evidence for a lesion, log p(lesion) / p(healthy), is
+                added to the logits of the mask where it is negative: "healthy" pushes the mask down, a doubtful class
+                leaves it alone, and pixels the segmentation is very sure of can resist. Trained with the network; the
+                segmentation loss is averaged over the mask before and after the gate, so that the decoder still learns
+                to draw nothing by itself instead of leaving it to the classifier.
 guided=True     the classifier reads the two deepest feature maps through the predicted mask, f * (1 + mask), as in the
                 residual mask gating of MT-RWKV (Yang et al., Diagnostics 16(23):4000, 2026), re-implemented from the
                 paper; the classification gradient into the mask is scaled by 0.1 as there.
@@ -31,9 +39,9 @@ MASK_GRAD = 0.1
 DIAGNOSIS_W = 0.5
 
 
-def seg_loss(logit, m):
-    """Eqs. 9-11, Dice averaged over the images."""
-    q, dims = torch.sigmoid(logit), (1, 2, 3)
+def seg_loss(logit, m, batch_dice=False):
+    """Eqs. 9-11, Dice averaged over the images, or one Dice over the batch."""
+    q, dims = torch.sigmoid(logit), (0, 1, 2, 3) if batch_dice else (1, 2, 3)
     dice = 1 - (2 * (q * m).sum(dims) + EPS) / (q.sum(dims) + m.sum(dims) + EPS)
     return 0.5 * F.binary_cross_entropy_with_logits(logit, m) + 0.5 * dice.mean()
 
@@ -50,9 +58,11 @@ def adapted_mcc(logit):
 
 
 class DynUNet(nn.Module):
-    def __init__(self, n_cls, pretrained=True, tasks=("seg", "clf"), guided=False, diagnosis=None):
+    def __init__(self, n_cls, pretrained=True, tasks=("seg", "clf"), guided=False, diagnosis=None,
+                 batch_dice=False, gate=None):
         super().__init__()
         self.tasks, self.guided, self.diagnosis, self._reader = tuple(tasks), guided, diagnosis, []
+        self.batch_dice, self.gate = batch_dice, gate
         self.net = smp.Unet("efficientnet-b4", encoder_weights="imagenet" if pretrained else None, in_channels=1, classes=1)
         ch = self.net.encoder.out_channels
         self.cbam = nn.ModuleList([CBAM(ch[i]) for i in REFINED])
@@ -79,10 +89,17 @@ class DynUNet(nn.Module):
             f[i] = c(f[i])
         s = self.net.segmentation_head(self.net.decoder(f)).float()
         c = self.clf_head(self.pooled(f, s)).float()
+        raw = s
+        if self.gate is not None:
+            others = [k for k in range(c.shape[1]) if k != self.gate]
+            evidence = torch.logsumexp(c[:, others], 1) - c[:, self.gate]
+            s = s + evidence.clamp(max=0)[:, None, None, None]
         # an untrained head gives an empty mask or uniform probabilities, as in STLClf and STLSeg
         seg = torch.sigmoid(s) if "seg" in self.tasks else torch.zeros_like(s)
         clf = torch.softmax(c if "clf" in self.tasks else torch.zeros_like(c), 1)
         out = {"seg": seg, "clf": clf, "seg_logit": s, "clf_logit": c}
+        if self.gate is not None:
+            out["seg_logit_raw"] = raw
         return {**out, "image": rgb} if self.diagnosis else out
 
     def clf_loss(self, o, y):
@@ -91,6 +108,12 @@ class DynUNet(nn.Module):
         with torch.no_grad():  # Eqs. 20-21
             self.alpha.copy_((BETA * self.alpha + (1 - BETA) * ce / (ce + mcc + EPS)).clamp(ALPHA_MIN, ALPHA_MAX))
         return self.alpha * ce + (1 - self.alpha) * mcc
+
+    @torch.no_grad()
+    def monitor(self):
+        """The automatic weights, for the training history."""
+        w = torch.exp(-self.theta)
+        return {"weight seg": float(w[0]), "weight clf": float(w[1]), "alpha": float(self.alpha)}
 
     def shared_parameters(self):
         """(name, parameter) of the layers both tasks run through: the encoder and the CBAM of the maps the
@@ -101,14 +124,16 @@ class DynUNet(nn.Module):
     def loss(self, o, m, y):
         """Eq. 23, or the loss of the one task."""
         if self.tasks == ("seg",):
-            return seg_loss(o["seg_logit"], m)
+            return seg_loss(o["seg_logit"], m, self.batch_dice)
         if self.tasks == ("clf",):
             return self.clf_loss(o, y)
         return sum(self.task_losses(o, m, y))
 
     def task_losses(self, o, m, y):
         """The two terms of Eq. 23, each with its uncertainty weight. Their sum is the loss of DynU-Net."""
-        ls = seg_loss(o["seg_logit"], m)
+        ls = seg_loss(o["seg_logit"], m, self.batch_dice)
+        if self.gate is not None:
+            ls = 0.5 * (ls + seg_loss(o["seg_logit_raw"], m, self.batch_dice))
         if self.diagnosis:
             ls = ls + DIAGNOSIS_W * reading_loss(self._reader[0], o["image"], torch.sigmoid(o["seg_logit"]), m)
         losses = ls, self.clf_loss(o, y)
