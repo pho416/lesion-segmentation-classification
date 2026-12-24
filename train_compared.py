@@ -2,8 +2,8 @@
 
     python train_compared.py <BUSI|BRISC|HAM10000> <method> <seed> <output folder>
 
-method: mtan, mti_net, densemtl, mtanet, mtl_oca, aiw, dynunet, dynunet_pcgrad, dynunet_cagrad
-        (multi-task methods);
+method: mtan, mti_net, densemtl, mtanet, mtl_oca, aiw, dynunet, dynunet_pcgrad, dynunet_cagrad,
+        dynunet_guided, dynunet_diag, dynunet_guided_diag, dynunet_guided_control (multi-task methods);
         unet, att_unet, unet_pp, transunet, swin_unet, missformer, stl_seg, stl_clf,
         dynunet_seg, dynunet_clf (references).
 """
@@ -18,8 +18,8 @@ import torch
 from analysis.grad_conflict import GradientConflict
 from btinet import evaluation as ev
 from btinet import protocol as pr
-from btinet.common import DATASETS, save_json
-from methods import multitask, references
+from btinet.common import DATASETS, ROOT, save_json
+from methods import diagnosis_reader, multitask, references
 from methods.gradient_combination import CombinedBackward
 
 
@@ -41,6 +41,15 @@ def main(ds, method, seed, out):
     if pr.CUDA:
         model = model.to(memory_format=torch.channels_last)
 
+    if getattr(model, "diagnosis", None):
+        shuffled = model.diagnosis == "shuffled"
+        # training_set shuffles four copies of the training images with this permutation
+        source = np.random.RandomState(seed).permutation(len(Xg)) % len(tr) if shuffled else None
+        path = os.path.join(ROOT, "results", "readers", ds, "seed%d%s.pt" % (seed, "_shuffled" if shuffled else ""))
+        reader = diagnosis_reader.get_reader(path, Xg, Mg, Yg, len(classes), seed, source)
+        model.set_reader(reader)
+        print("Reader%s: balanced accuracy %.1f on the validation images with their true masks"
+              % (" (shuffled classes)" if shuffled else "", diagnosis_reader.reader_accuracy(reader, Xv, Mv, Yv)), flush=True)
     rule = multitask.COMBINE.get(method)
 
     def step(x, m, y):

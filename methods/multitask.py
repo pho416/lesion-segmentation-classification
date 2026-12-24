@@ -13,8 +13,14 @@ from .dynunet import DynUNet
 
 LABEL = {"mtan": "MTAN", "mti_net": "MTI-Net", "densemtl": "DenseMTL",
          "mtanet": "MTANet", "mtl_oca": "MTL-OCA", "aiw": "AIW", "dynunet": "DynU-Net",
-         "dynunet_pcgrad": "DynU-Net + PCGrad", "dynunet_cagrad": "DynU-Net + CAGrad"}
+         "dynunet_pcgrad": "DynU-Net + PCGrad", "dynunet_cagrad": "DynU-Net + CAGrad",
+         "dynunet_guided": "DynU-Net + mask guidance", "dynunet_diag": "DynU-Net + diagnosis loss",
+         "dynunet_guided_diag": "DynU-Net + mask guidance + diagnosis loss",
+         "dynunet_guided_control": "DynU-Net + mask guidance + control loss (shuffled classes)"}
 COMBINE = {"dynunet_pcgrad": "pcgrad", "dynunet_cagrad": "cagrad"}  # rule of methods/gradient_combination.py
+VARIANT = {"dynunet_guided": {"guided": True}, "dynunet_diag": {"diagnosis": "true"},
+           "dynunet_guided_diag": {"guided": True, "diagnosis": "true"},
+           "dynunet_guided_control": {"guided": True, "diagnosis": "shuffled"}}
 SHARED = "tf_efficientnet_b4.aa_in1k"
 
 
@@ -571,5 +577,7 @@ class AIWNet(nn.Module):
 
 
 def build(method, n_cls, pretrained=True):
+    if method in VARIANT:
+        return DynUNet(n_cls, pretrained=pretrained, **VARIANT[method])
     return {"mtan": MTAN, "mti_net": MTINet, "densemtl": DenseMTL, "mtanet": MTANet, "mtl_oca": MTLOCA,
             "aiw": AIWNet, **dict.fromkeys(("dynunet", *COMBINE), DynUNet)}[method](n_cls, pretrained=pretrained)

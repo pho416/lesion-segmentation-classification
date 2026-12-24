@@ -22,11 +22,11 @@ from btinet.common import DATASETS, ROOT, save_json
 RESAMPLES = 5000
 
 
-def load_runs(folder):
-    """{seed: test_predictions.csv} of the finished runs."""
+def load_runs(folder, split="test"):
+    """{seed: per-image predictions} of the finished runs."""
     runs = {}
     for s in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
-        p = os.path.join(folder, s, "test_predictions.csv")
+        p = os.path.join(folder, s, split + "_predictions.csv")
         if s.startswith("seed") and os.path.isfile(p):
             df = pd.read_csv(p, dtype={"file": str, "group": str})
             if "mask_area" not in df:

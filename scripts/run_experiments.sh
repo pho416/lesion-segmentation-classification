@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # BTI-Net, its ablations and the compared methods on BUSI, BRISC and HAM10000 with seeds 42, 43 and 44.
-#   bash scripts/run_experiments.sh [btinet|ablations|multitask|references|transfer|conflict]   (default: all)
+#   bash scripts/run_experiments.sh [btinet|ablations|multitask|references|transfer|conflict|diagnosis]   (default: all)
 # transfer: DynU-Net against its two single-task versions only, then the negative-transfer report
 # conflict: the same for DynU-Net with PCGrad and with CAGrad, against the same two single-task versions
+# diagnosis: DynU-Net with mask guidance, with the diagnosis-preserving loss, with both, and the control
 set -euo pipefail
 cd "$(dirname "$0")/.."
 WHAT="${1:-all}"
@@ -39,4 +40,8 @@ if [[ "$WHAT" == transfer || "$WHAT" == conflict ]]; then
   for M in $MTL; do run multitask "$M" compared; done
   for M in dynunet_seg dynunet_clf; do run references "$M" compared; done
   for ds in $DATASETS; do for M in $MTL; do python -u -m analysis.measure_transfer "$ds" --mtl "$M"; done; done
+fi
+if [[ "$WHAT" == diagnosis ]]; then
+  for M in dynunet dynunet_guided dynunet_diag dynunet_guided_diag dynunet_guided_control; do run multitask "$M" compared; done
+  for ds in $DATASETS; do python -u -m analysis.compare_variants "$ds"; done
 fi
