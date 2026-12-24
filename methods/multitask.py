@@ -12,7 +12,9 @@ from .aiw import AdaptiveInteractionModel, calibrate_aiw
 from .dynunet import DynUNet
 
 LABEL = {"mtan": "MTAN", "mti_net": "MTI-Net", "densemtl": "DenseMTL",
-         "mtanet": "MTANet", "mtl_oca": "MTL-OCA", "aiw": "AIW", "dynunet": "DynU-Net"}
+         "mtanet": "MTANet", "mtl_oca": "MTL-OCA", "aiw": "AIW", "dynunet": "DynU-Net",
+         "dynunet_pcgrad": "DynU-Net + PCGrad", "dynunet_cagrad": "DynU-Net + CAGrad"}
+COMBINE = {"dynunet_pcgrad": "pcgrad", "dynunet_cagrad": "cagrad"}  # rule of methods/gradient_combination.py
 SHARED = "tf_efficientnet_b4.aa_in1k"
 
 
@@ -570,4 +572,4 @@ class AIWNet(nn.Module):
 
 def build(method, n_cls, pretrained=True):
     return {"mtan": MTAN, "mti_net": MTINet, "densemtl": DenseMTL, "mtanet": MTANet, "mtl_oca": MTLOCA,
-            "aiw": AIWNet, "dynunet": DynUNet}[method](n_cls, pretrained=pretrained)
+            "aiw": AIWNet, **dict.fromkeys(("dynunet", *COMBINE), DynUNet)}[method](n_cls, pretrained=pretrained)

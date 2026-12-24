@@ -152,8 +152,14 @@ class Compiled:
         self.fn, self.on = self.eager, False
 
 
-def fit(model, step, Xg, Mg, Yg, val, seed, compiled=()):
-    """Trains with step(x, m, y) -> loss and restores the weights of the epoch with the best val(model)["score"]."""
+def plain_backward(loss):
+    loss.backward()
+    return loss
+
+
+def fit(model, step, Xg, Mg, Yg, val, seed, compiled=(), backward=plain_backward):
+    """Trains with step(x, m, y) -> loss, backward(loss) -> value to report, and restores the weights of the epoch with
+    the best val(model)["score"]."""
     params = [p for p in model.parameters() if p.requires_grad]
     opt = torch.optim.Adam(params, lr=LR, betas=(0.91, 0.999), eps=1e-7, **({"fused": True} if CUDA else {}))
     sched = CosinePlateau(opt)
@@ -166,8 +172,7 @@ def fit(model, step, Xg, Mg, Yg, val, seed, compiled=()):
         opt.zero_grad(set_to_none=True)
         if not all(checked):
             try:
-                loss = step(x, m, y)
-                loss.backward()
+                loss = backward(step(x, m, y))
                 for i in range(len(compiled)):
                     checked[i] = True
                 return loss
@@ -177,9 +182,7 @@ def fit(model, step, Xg, Mg, Yg, val, seed, compiled=()):
                     if c.on:
                         c.disable(ex)
                     checked[i] = True
-        loss = step(x, m, y)
-        loss.backward()
-        return loss
+        return backward(step(x, m, y))
 
     def run_epoch(e, max_batches=None):
         model.train(); sched.begin(e)

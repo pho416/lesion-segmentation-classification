@@ -2,6 +2,7 @@ torch>=2.1
 torchvision>=0.16
 timm>=0.9
 segmentation-models-pytorch>=0.5
+torchjd[cagrad]>=0.18  # Python 3.10 or later; only for dynunet_pcgrad and dynunet_cagrad
 albumentations>=1.3
 opencv-python>=4.8
 numpy>=1.24

@@ -83,7 +83,8 @@ def test_metrics(seg_prob, clf_prob, masks, y, files, classes):
     h = np.array([hd95(masks[i] > 0, seg_prob[i] > THR) if pos[i] else np.nan for i in range(len(y))])
     pred = clf_prob.argmax(1)
     df = pd.DataFrame({"file": files, "true": [classes[c] for c in y], "pred": [classes[c] for c in pred],
-                       "correct": (pred == y).astype(int), "iou": iou, "dice": dice, "hd95": h})
+                       "correct": (pred == y).astype(int), "iou": iou, "dice": dice, "hd95": h,
+                       "mask_area": p.mean(1)})
     for k, c in enumerate(classes):
         df["p_" + c] = clf_prob[:, k]
     K = len(classes)
@@ -99,13 +100,13 @@ def test_metrics(seg_prob, clf_prob, masks, y, files, classes):
     return df, s, cm
 
 
-def evaluate(model, X, M, Y, classes, files, groups, out):
-    """Test metrics; writes the per-image predictions and the confusion matrix to out/."""
+def evaluate(model, X, M, Y, classes, files, groups, out, name="test"):
+    """Metrics of one split; writes the per-image predictions and the confusion matrix to out/."""
     seg, clf = predict(model, X)
     df, s, cm = test_metrics(seg, clf, M[:, 0].cpu().numpy() > 0, Y.cpu().numpy(), files, classes)
     df["group"] = groups
-    df.to_csv(os.path.join(out, "test_predictions.csv"), index=False)
-    pd.DataFrame(cm, index=classes, columns=classes).to_csv(os.path.join(out, "test_confusion.csv"))
+    df.to_csv(os.path.join(out, name + "_predictions.csv"), index=False)
+    pd.DataFrame(cm, index=classes, columns=classes).to_csv(os.path.join(out, name + "_confusion.csv"))
     return s
 
 

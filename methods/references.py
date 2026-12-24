@@ -1,11 +1,12 @@
 """The reference networks: U-Net, Attention U-Net, UNet++, TransUNet, Swin-Unet and MISSFormer, and the two
-single-task networks on the shared EfficientNet-B4 encoder."""
+single-task networks on the shared EfficientNet-B4 encoder, and DynU-Net trained on one task."""
 import math
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from .dynunet import DynUNet
 from .multitask import SHARED, Encoder, MLPHead, result, up_to
 
 IMAGENET = ((0.485, 0.456, 0.406), (0.229, 0.224, 0.225))
@@ -472,9 +473,11 @@ def build_model(name, num_classes, pretrained=None):
 
 LABEL = {"unet": "U-Net", "att_unet": "Attention U-Net", "unet_pp": "UNet++",
          "transunet": "TransUNet", "swin_unet": "Swin-Unet", "missformer": "MISSFormer",
-         "stl_seg": "Single-task segmentation (EfficientNet-B4 U-Net)", "stl_clf": "Single-task classification (EfficientNet-B4)"}
+         "stl_seg": "Single-task segmentation (EfficientNet-B4 U-Net)", "stl_clf": "Single-task classification (EfficientNet-B4)",
+         "dynunet_seg": "DynU-Net, segmentation only", "dynunet_clf": "DynU-Net, classification only"}
 TASKS = {"unet": ("seg", "clf"), "att_unet": ("seg", "clf"), "unet_pp": ("seg", "clf"), "transunet": ("seg",),
-         "swin_unet": ("seg",), "missformer": ("seg",), "stl_seg": ("seg",), "stl_clf": ("clf",)}
+         "swin_unet": ("seg",), "missformer": ("seg",), "stl_seg": ("seg",), "stl_clf": ("clf",),
+         "dynunet_seg": ("seg",), "dynunet_clf": ("clf",)}
 
 
 class Standard(nn.Module):
@@ -541,4 +544,6 @@ def build(method, n_cls, pretrained=True):
         return STLSeg(n_cls, pretrained)
     if method == "stl_clf":
         return STLClf(n_cls, pretrained)
+    if method in ("dynunet_seg", "dynunet_clf"):
+        return DynUNet(n_cls, pretrained, TASKS[method])
     return Standard(method, n_cls, pretrained)

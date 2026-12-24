@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # BTI-Net, its ablations and the compared methods on BUSI, BRISC and HAM10000 with seeds 42, 43 and 44.
-#   bash scripts/run_experiments.sh [btinet|ablations|multitask|references]   (default: all)
+#   bash scripts/run_experiments.sh [btinet|ablations|multitask|references|transfer|conflict]   (default: all)
+# transfer: DynU-Net against its two single-task versions only, then the negative-transfer report
+# conflict: the same for DynU-Net with PCGrad and with CAGrad, against the same two single-task versions
 set -euo pipefail
 cd "$(dirname "$0")/.."
 WHAT="${1:-all}"
@@ -27,8 +29,14 @@ if [[ "$WHAT" == all || "$WHAT" == ablations ]]; then
   done
 fi
 if [[ "$WHAT" == all || "$WHAT" == multitask ]]; then
-  for M in mtan mti_net densemtl mtanet mtl_oca aiw dynunet; do run multitask "$M" compared; done
+  for M in mtan mti_net densemtl mtanet mtl_oca aiw dynunet dynunet_pcgrad dynunet_cagrad; do run multitask "$M" compared; done
 fi
 if [[ "$WHAT" == all || "$WHAT" == references ]]; then
-  for M in unet att_unet unet_pp transunet swin_unet missformer stl_seg stl_clf; do run references "$M" compared; done
+  for M in unet att_unet unet_pp transunet swin_unet missformer stl_seg stl_clf dynunet_seg dynunet_clf; do run references "$M" compared; done
+fi
+if [[ "$WHAT" == transfer || "$WHAT" == conflict ]]; then
+  MTL=dynunet; [[ "$WHAT" == conflict ]] && MTL="dynunet_pcgrad dynunet_cagrad"
+  for M in $MTL; do run multitask "$M" compared; done
+  for M in dynunet_seg dynunet_clf; do run references "$M" compared; done
+  for ds in $DATASETS; do for M in $MTL; do python -u -m analysis.measure_transfer "$ds" --mtl "$M"; done; done
 fi

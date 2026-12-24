@@ -2,8 +2,10 @@
 
     python train_compared.py <BUSI|BRISC|HAM10000> <method> <seed> <output folder>
 
-method: mtan, mti_net, densemtl, mtanet, mtl_oca, aiw, dynunet (multi-task methods);
-        unet, att_unet, unet_pp, transunet, swin_unet, missformer, stl_seg, stl_clf (references).
+method: mtan, mti_net, densemtl, mtanet, mtl_oca, aiw, dynunet, dynunet_pcgrad, dynunet_cagrad
+        (multi-task methods);
+        unet, att_unet, unet_pp, transunet, swin_unet, missformer, stl_seg, stl_clf,
+        dynunet_seg, dynunet_clf (references).
 """
 import os
 import sys
@@ -13,10 +15,12 @@ import numpy as np
 import pandas as pd
 import torch
 
+from analysis.grad_conflict import GradientConflict
 from btinet import evaluation as ev
 from btinet import protocol as pr
 from btinet.common import DATASETS, save_json
 from methods import multitask, references
+from methods.gradient_combination import CombinedBackward
 
 
 def main(ds, method, seed, out):
@@ -37,19 +41,30 @@ def main(ds, method, seed, out):
     if pr.CUDA:
         model = model.to(memory_format=torch.channels_last)
 
+    rule = multitask.COMBINE.get(method)
+
     def step(x, m, y):
         with pr.amp():
             o = model(x)
+        if rule:
+            return model.task_losses(o, m, y)
         return model.loss(o, m, y) if hasattr(model, "loss") else pr.task_loss(o, m, y, tasks)
+
+    conflict = GradientConflict(model, Xg, Mg, Yg) if hasattr(model, "shared_parameters") and len(tasks) == 2 else None
+
+    def val(mdl):
+        return {**ev.val_metrics(mdl, Xv, Mv, Yv, tasks), **(conflict() if conflict else {})}
 
     step_c = pr.Compiled(step)
     t0 = time.time()
-    hist, info = pr.fit(model, step_c, Xg, Mg, Yg, lambda mdl: ev.val_metrics(mdl, Xv, Mv, Yv, tasks), seed, compiled=(step_c,))
-    del Xg, Mg, Yg
+    hist, info = pr.fit(model, step_c, Xg, Mg, Yg, val, seed, compiled=(step_c,),
+                        **({"backward": CombinedBackward(model, rule)} if rule else {}))
+    del conflict, Xg, Mg, Yg
     pd.DataFrame(hist).to_csv(os.path.join(out, "history.csv"), index=False)
     calib = None
     if method == "aiw":
         calib = {k: [float(v) for v in vals] for k, vals in model.calibrate(d["X"][tr], 24).items()}
+    ev.evaluate(model, Xv, Mv, Yv, classes, list(d["FILES"][va]), d["GROUP"][va], out, "val")
     Xt, Mt, Yt = ev.to_device(d, te)
     test = ev.evaluate(model, Xt, Mt, Yt, classes, list(d["FILES"][te]), d["GROUP"][te], out)
     res = {"dataset": ds, "method": method, "label": label, "tasks": list(tasks), "seed": seed, **info,

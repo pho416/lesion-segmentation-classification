@@ -4,7 +4,10 @@ its own objective (BCE + Dice, CE + adapted MCC, homoscedastic uncertainty weigh
 
 The authors released no code. The network is the SMP U-Net named in Sec. 4.4 and the official CBAM; the equation
 numbers below are those of the paper. Runs under the shared protocol (btinet/protocol.py), not the paper's own
-(256 x 256, batch 16, lr 1e-4, weight decay 1e-5, no schedule, patience 7)."""
+(256 x 256, batch 16, lr 1e-4, weight decay 1e-5, no schedule, patience 7).
+
+With tasks=("seg",) or ("clf",) the same network is trained on that task alone: the single-task references from which
+analysis/measure_transfer.py measures negative transfer."""
 import segmentation_models_pytorch as smp
 import torch
 import torch.nn as nn
@@ -36,8 +39,9 @@ def adapted_mcc(logit):
 
 
 class DynUNet(nn.Module):
-    def __init__(self, n_cls, pretrained=True):
+    def __init__(self, n_cls, pretrained=True, tasks=("seg", "clf")):
         super().__init__()
+        self.tasks = tuple(tasks)
         self.net = smp.Unet("efficientnet-b4", encoder_weights="imagenet" if pretrained else None, in_channels=1, classes=1)
         ch = self.net.encoder.out_channels
         self.cbam = nn.ModuleList([CBAM(ch[i]) for i in REFINED])
@@ -52,14 +56,32 @@ class DynUNet(nn.Module):
             f[i] = c(f[i])
         s = self.net.segmentation_head(self.net.decoder(f)).float()
         c = self.clf_head(f[-1].mean((2, 3))).float()
-        return {"seg": torch.sigmoid(s), "clf": torch.softmax(c, 1), "seg_logit": s, "clf_logit": c}
+        # an untrained head gives an empty mask or uniform probabilities, as in STLClf and STLSeg
+        seg = torch.sigmoid(s) if "seg" in self.tasks else torch.zeros_like(s)
+        clf = torch.softmax(c if "clf" in self.tasks else torch.zeros_like(c), 1)
+        return {"seg": seg, "clf": clf, "seg_logit": s, "clf_logit": c}
 
-    def loss(self, o, m, y):
-        """Eq. 23. Advances the EMA mixing coefficient alpha: call once per training step."""
-        ls = seg_loss(o["seg_logit"], m)
+    def clf_loss(self, o, y):
+        """Eq. 19. Advances the EMA mixing coefficient alpha: call once per training step."""
         ce, mcc = F.cross_entropy(o["clf_logit"], y), adapted_mcc(o["clf_logit"])
         with torch.no_grad():  # Eqs. 20-21
             self.alpha.copy_((BETA * self.alpha + (1 - BETA) * ce / (ce + mcc + EPS)).clamp(ALPHA_MIN, ALPHA_MAX))
-        lc = self.alpha * ce + (1 - self.alpha) * mcc  # Eq. 19
-        losses = torch.stack([ls, lc])
-        return (torch.exp(-self.theta) * losses + 0.5 * self.theta).sum()
+        return self.alpha * ce + (1 - self.alpha) * mcc
+
+    def shared_parameters(self):
+        """(name, parameter) of the layers both tasks run through: the encoder and the CBAM of the bottleneck."""
+        return [("encoder." + n, p) for n, p in self.net.encoder.named_parameters()] + \
+               [("cbam." + n, p) for n, p in self.cbam[-1].named_parameters()]
+
+    def loss(self, o, m, y):
+        """Eq. 23, or the loss of the one task."""
+        if self.tasks == ("seg",):
+            return seg_loss(o["seg_logit"], m)
+        if self.tasks == ("clf",):
+            return self.clf_loss(o, y)
+        return sum(self.task_losses(o, m, y))
+
+    def task_losses(self, o, m, y):
+        """The two terms of Eq. 23, each with its uncertainty weight. Their sum is the loss of DynU-Net."""
+        losses = seg_loss(o["seg_logit"], m), self.clf_loss(o, y)
+        return tuple(torch.exp(-t) * l + 0.5 * t for t, l in zip(self.theta.unbind(), losses))
