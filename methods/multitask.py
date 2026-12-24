@@ -9,9 +9,10 @@ import torch.nn.functional as F
 from torchvision.models.resnet import BasicBlock, Bottleneck
 
 from .aiw import AdaptiveInteractionModel, calibrate_aiw
+from .dynunet import DynUNet
 
 LABEL = {"mtan": "MTAN", "mti_net": "MTI-Net", "densemtl": "DenseMTL",
-         "mtanet": "MTANet", "mtl_oca": "MTL-OCA", "aiw": "AIW"}
+         "mtanet": "MTANet", "mtl_oca": "MTL-OCA", "aiw": "AIW", "dynunet": "DynU-Net"}
 SHARED = "tf_efficientnet_b4.aa_in1k"
 
 
@@ -569,4 +570,4 @@ class AIWNet(nn.Module):
 
 def build(method, n_cls, pretrained=True):
     return {"mtan": MTAN, "mti_net": MTINet, "densemtl": DenseMTL, "mtanet": MTANet, "mtl_oca": MTLOCA,
-            "aiw": AIWNet}[method](n_cls, pretrained=pretrained)
+            "aiw": AIWNet, "dynunet": DynUNet}[method](n_cls, pretrained=pretrained)

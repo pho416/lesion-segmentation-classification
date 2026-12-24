@@ -2,7 +2,7 @@
 
     python train_compared.py <BUSI|BRISC|HAM10000> <method> <seed> <output folder>
 
-method: mtan, mti_net, densemtl, mtanet, mtl_oca, aiw (multi-task methods);
+method: mtan, mti_net, densemtl, mtanet, mtl_oca, aiw, dynunet (multi-task methods);
         unet, att_unet, unet_pp, transunet, swin_unet, missformer, stl_seg, stl_clf (references).
 """
 import os
@@ -40,7 +40,7 @@ def main(ds, method, seed, out):
     def step(x, m, y):
         with pr.amp():
             o = model(x)
-        return pr.task_loss(o, m, y, tasks)
+        return model.loss(o, m, y) if hasattr(model, "loss") else pr.task_loss(o, m, y, tasks)
 
     step_c = pr.Compiled(step)
     t0 = time.time()

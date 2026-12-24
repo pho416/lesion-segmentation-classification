@@ -27,7 +27,7 @@ if [[ "$WHAT" == all || "$WHAT" == ablations ]]; then
   done
 fi
 if [[ "$WHAT" == all || "$WHAT" == multitask ]]; then
-  for M in mtan mti_net densemtl mtanet mtl_oca aiw; do run multitask "$M" compared; done
+  for M in mtan mti_net densemtl mtanet mtl_oca aiw dynunet; do run multitask "$M" compared; done
 fi
 if [[ "$WHAT" == all || "$WHAT" == references ]]; then
   for M in unet att_unet unet_pp transunet swin_unet missformer stl_seg stl_clf; do run references "$M" compared; done
