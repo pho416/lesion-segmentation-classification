@@ -1,15 +1,27 @@
 #!/usr/bin/env bash
 # BTI-Net, its ablations and the compared methods on BUSI, BRISC and HAM10000 with seeds 42, 43 and 44.
-#   bash scripts/run_experiments.sh [btinet|ablations|multitask|references|transfer|conflict|diagnosis|folds]   (default: all)
+#   bash scripts/run_experiments.sh [btinet|ablations|multitask|references|transfer|conflict|diagnosis|folds|frames|versions|quick]   (default: all)
 # transfer: DynU-Net against its two single-task versions only, then the negative-transfer report
 # conflict: the same for DynU-Net with PCGrad and with CAGrad, against the same two single-task versions
 # diagnosis: DynU-Net with mask guidance, with the diagnosis-preserving loss, with both, and the control
 # folds: DynU-Net on the five folds of BUSI, how often its two branches contradict each other, then the two repairs
+# frames: the plain U-Net (v0) with three encoders and with MSCF on the five folds of BUSI, then the choice of the frame
+# quick: does DynU-Net rely on darkness (needs the weights of its five folds), then the plain U-Net, the same network
+#        blind to brightness, and with random brightness in training, on the five folds of BUSI
+# versions <frame>: v0, v1 and v2 of methods/one_output.py with that frame, then their comparison
 set -euo pipefail
 cd "$(dirname "$0")/.."
 WHAT="${1:-all}"
 DATASETS="BUSI BRISC HAM10000"
 SEEDS="42 43 44"
+
+fold_runs () {  # fold_runs <method>: the five folds of BUSI, seed 42
+  local k out
+  for k in 0 1 2 3 4; do
+    out="results/folds/BUSI/$1/fold$k"
+    [ -f "$out/results.json" ] || python -u train_compared.py BUSI "$1" 42 "$out" "$k"
+  done
+}
 
 run () {  # run <output group> <name> <command...>
   local group=$1 name=$2; shift 2
@@ -48,11 +60,22 @@ if [[ "$WHAT" == diagnosis ]]; then
 fi
 if [[ "$WHAT" == folds ]]; then
   for M in dynunet dynunet_dice dynunet_gate; do
-    for k in 0 1 2 3 4; do
-      out="results/folds/BUSI/$M/fold$k"
-      [ -f "$out/results.json" ] || python -u train_compared.py BUSI "$M" 42 "$out" "$k"
-    done
+    fold_runs "$M"
     [ "$M" != dynunet ] || python -u -m analysis.branch_agreement --figure
   done
   python -u -m analysis.compare_fixes
+fi
+if [[ "$WHAT" == frames ]]; then
+  for F in effb4 resnet50 convnext effb4_mscf; do fold_runs "v0_$F"; done
+  python -u -m analysis.compare_versions --frame
+fi
+if [[ "$WHAT" == versions ]]; then
+  F="${2:?name the frame, e.g. effb4}"
+  for V in v0 v1 v2; do fold_runs "${V}_$F"; done
+  python -u -m analysis.compare_versions "$F"
+fi
+if [[ "$WHAT" == quick ]]; then
+  python -u -m analysis.darkness_test dynunet || echo "darkness test not done: see the message above"
+  for M in v0_effb4 v0_effb4_struct v0_effb4_bright v0_effb4_invert; do fold_runs "$M"; done
+  python -u -m analysis.quick_tests
 fi

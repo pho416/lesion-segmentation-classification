@@ -10,6 +10,7 @@ from torchvision.models.resnet import BasicBlock, Bottleneck
 
 from .aiw import AdaptiveInteractionModel, calibrate_aiw
 from .dynunet import DynUNet
+from .one_output import ENCODER, OneOutput
 
 LABEL = {"mtan": "MTAN", "mti_net": "MTI-Net", "densemtl": "DenseMTL",
          "mtanet": "MTANet", "mtl_oca": "MTL-OCA", "aiw": "AIW", "dynunet": "DynU-Net",
@@ -26,6 +27,12 @@ VARIANT = {"dynunet_dice": {"batch_dice": True}, "dynunet_gate": {"gate": HEALTH
            "dynunet_guided": {"guided": True}, "dynunet_diag": {"diagnosis": "true"},
            "dynunet_guided_diag": {"guided": True, "diagnosis": "true"},
            "dynunet_guided_control": {"guided": True, "diagnosis": "shuffled"}}
+FRAMES = {e + s: {"encoder": e, "mscf": bool(s)} for e in ENCODER for s in ("", "_mscf")}
+ONE_OUTPUT = {"v%d_%s" % (v, f): {"version": v, **kw} for v in (0, 1, 2) for f, kw in FRAMES.items()}  # methods/one_output.py
+QUICK = {"v0_effb4_struct": {"view": "structure"}, "v0_effb4_bright": {"shift": "bright"}, "v0_effb4_invert": {"shift": "invert"}}
+ONE_OUTPUT.update({m: {**ONE_OUTPUT["v0_effb4"], **kw} for m, kw in QUICK.items()})
+LABEL.update({m: "%s (%s%s)" % (("Plain U-Net", "One output", "One output, region verified")[kw["version"]], kw["encoder"],
+                               (", MSCF" if kw["mscf"] else "") + "".join(", " + kw[k] for k in ("view", "shift") if kw.get(k))) for m, kw in ONE_OUTPUT.items()})
 SHARED = "tf_efficientnet_b4.aa_in1k"
 
 
@@ -582,6 +589,8 @@ class AIWNet(nn.Module):
 
 
 def build(method, n_cls, pretrained=True):
+    if method in ONE_OUTPUT:
+        return OneOutput(n_cls, pretrained=pretrained, healthy=HEALTHY, **ONE_OUTPUT[method])
     if method in VARIANT:
         return DynUNet(n_cls, pretrained=pretrained, **VARIANT[method])
     return {"mtan": MTAN, "mti_net": MTINet, "densemtl": DenseMTL, "mtanet": MTANet, "mtl_oca": MTLOCA,

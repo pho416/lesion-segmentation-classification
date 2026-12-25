@@ -4,7 +4,10 @@
 
 method: mtan, mti_net, densemtl, mtanet, mtl_oca, aiw, dynunet, dynunet_pcgrad, dynunet_cagrad,
         dynunet_dice, dynunet_gate, dynunet_dice_gate,
-        dynunet_guided, dynunet_diag, dynunet_guided_diag, dynunet_guided_control (multi-task methods);
+        dynunet_guided, dynunet_diag, dynunet_guided_diag, dynunet_guided_control,
+        v0_<frame>, v1_<frame>, v2_<frame> with frame = effb4, resnet50, convnext, each also with _mscf,
+        v0_effb4_struct, v0_effb4_bright, v0_effb4_invert (BUSI only)
+        (multi-task methods);
         unet, att_unet, unet_pp, transunet, swin_unet, missformer, stl_seg, stl_clf,
         dynunet_seg, dynunet_clf (references).
 fold: 0-4, one fold of splits/<dataset>_folds.csv instead of the usual partition (BUSI only).
@@ -35,7 +38,8 @@ def main(ds, method, seed, out, fold=None):
     else:
         build, label, tasks = references.build, references.LABEL[method], references.TASKS[method]
     classes = DATASETS[ds]["classes"]
-    if multitask.VARIANT.get(method, {}).get("gate") is not None and DATASETS[ds]["empty"] != classes[multitask.HEALTHY]:
+    needs_healthy = multitask.VARIANT.get(method, {}).get("gate") is not None or method in multitask.ONE_OUTPUT
+    if needs_healthy and DATASETS[ds]["empty"] != classes[multitask.HEALTHY]:
         raise SystemExit(method + " needs a data set whose first class is the healthy one: BUSI")
     d = pr.load(ds)
     if fold is not None:

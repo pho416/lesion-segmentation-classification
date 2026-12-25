@@ -26,6 +26,11 @@ def channels_last(x):
     return x.contiguous(memory_format=torch.channels_last) if CUDA else x
 
 
+def label(o):
+    """The predicted classes: the model's own decision if it makes one, otherwise the most probable class."""
+    return o["label"] if "label" in o else o["clf"].argmax(1)
+
+
 def _bacc(pred, y):
     return float(np.mean([(pred[y == c] == c).mean() for c in np.unique(y)]))
 
@@ -44,7 +49,7 @@ def val_metrics(model, Xv, Mv, Yv, tasks=("seg", "clf")):
         pb = (o["seg"].float() > THR).float()
         inter = inter + (pb * m).sum()
         union = union + ((pb + m) > 0).float().sum()
-        pr.append(o["clf"].argmax(1))
+        pr.append(label(o))
     j = float(inter / union.clamp_min(1))
     ba = _bacc(torch.cat(pr).cpu().numpy(), Yv.cpu().numpy())
     score = {("seg",): j, ("clf",): ba}.get(tuple(tasks), 0.7 * j + 0.3 * ba)
@@ -54,13 +59,14 @@ def val_metrics(model, Xv, Mv, Yv, tasks=("seg", "clf")):
 @torch.no_grad()
 def predict(model, X):
     model.eval()
-    segs, clfs = [], []
+    segs, clfs, labels = [], [], []
     for i in range(0, len(X), EVAL_BATCH):
         with amp():
             o = model(channels_last(X[i:i + EVAL_BATCH].float()))
         segs.append(o["seg"].float()[:, 0].cpu())
         clfs.append(o["clf"].float().cpu())
-    return torch.cat(segs).numpy(), torch.cat(clfs).numpy()
+        labels.append(label(o).cpu())
+    return torch.cat(segs).numpy(), torch.cat(clfs).numpy(), torch.cat(labels).numpy()
 
 
 def hd95(gt, pr):
@@ -73,7 +79,7 @@ def hd95(gt, pr):
     return float(np.percentile(d, 95))
 
 
-def test_metrics(seg_prob, clf_prob, masks, y, files, classes):
+def test_metrics(seg_prob, clf_prob, pred, masks, y, files, classes):
     """IoU, Dice and HD95 on lesion-positive images; Acc, macro-F1, balanced accuracy and macro one-vs-rest AUC on all."""
     t = masks.reshape(len(masks), -1) > 0
     p = seg_prob.reshape(len(seg_prob), -1) > THR
@@ -82,7 +88,6 @@ def test_metrics(seg_prob, clf_prob, masks, y, files, classes):
     iou = np.where(pos, tp / np.maximum(tp + fp + fn, 1), np.nan)
     dice = np.where(pos, 2 * tp / np.maximum(2 * tp + fp + fn, 1), np.nan)
     h = np.array([hd95(masks[i] > 0, seg_prob[i] > THR) if pos[i] else np.nan for i in range(len(y))])
-    pred = clf_prob.argmax(1)
     df = pd.DataFrame({"file": files, "true": [classes[c] for c in y], "pred": [classes[c] for c in pred],
                        "correct": (pred == y).astype(int), "iou": iou, "dice": dice, "hd95": h,
                        "mask_area": p.mean(1)})
@@ -110,8 +115,8 @@ def quantised_logits(p):
 
 def evaluate(model, X, M, Y, classes, files, groups, out, name="test", save_masks=False):
     """Metrics of one split; writes the per-image predictions and the confusion matrix to out/."""
-    seg, clf = predict(model, X)
-    df, s, cm = test_metrics(seg, clf, M[:, 0].cpu().numpy() > 0, Y.cpu().numpy(), files, classes)
+    seg, clf, pred = predict(model, X)
+    df, s, cm = test_metrics(seg, clf, pred, M[:, 0].cpu().numpy() > 0, Y.cpu().numpy(), files, classes)
     df["group"] = groups
     if save_masks:
         np.savez_compressed(os.path.join(out, name + "_masks.npz"), files=np.array(files), logit=quantised_logits(seg))
