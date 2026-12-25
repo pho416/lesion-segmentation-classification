@@ -93,17 +93,17 @@ class Average:
         self.model, self.steps, self.best, self.best_w = model, 0, -np.inf, None
         self.w = {k: v.detach().clone() for k, v in model.state_dict().items()}
 
-    @torch.no_grad()
     def __call__(self, loss):
         """Runs before the optimiser step, so the average is one step behind."""
-        out = pr.plain_backward(loss)
+        out = pr.plain_backward(loss)  # outside no_grad: it may scale the loss first
         self.steps += 1
         d = min(DECAY, self.steps / (self.steps + 10))
-        for k, v in self.model.state_dict().items():
-            if v.is_floating_point():
-                self.w[k].lerp_(v, 1 - d)
-            else:
-                self.w[k].copy_(v)
+        with torch.no_grad():
+            for k, v in self.model.state_dict().items():
+                if v.is_floating_point():
+                    self.w[k].lerp_(v, 1 - d)
+                else:
+                    self.w[k].copy_(v)
         return out
 
     def val(self, metrics):

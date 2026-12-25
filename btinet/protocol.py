@@ -20,11 +20,14 @@ ES_PATIENCE, ES_DELTA = 22, 0.004
 SEG_W, CLF_W = 0.82, 0.18
 CUDA = torch.cuda.is_available()
 DEV = "cuda" if CUDA else "cpu"
+# GPUs before Ampere (T4, P100, RTX 20) have no bfloat16 units: half precision with a scaled loss instead
+FP16 = CUDA and torch.cuda.get_device_capability()[0] < 8
+SCALER = torch.amp.GradScaler("cuda") if FP16 else None
 COMPILE = CUDA and os.environ.get("BTINET_COMPILE", "1") != "0"
 
 
 def amp():
-    return torch.autocast("cuda", dtype=torch.bfloat16) if CUDA else torch.autocast("cpu", enabled=False)
+    return torch.autocast("cuda", dtype=torch.float16 if FP16 else torch.bfloat16) if CUDA else torch.autocast("cpu", enabled=False)
 
 
 def seed_everything(seed):
@@ -153,15 +156,15 @@ class Compiled:
 
 
 def plain_backward(loss):
-    loss.backward()
+    (loss if SCALER is None else SCALER.scale(loss)).backward()
     return loss
 
 
 def fit(model, step, Xg, Mg, Yg, val, seed, compiled=(), backward=plain_backward):
     """Trains with step(x, m, y) -> loss, backward(loss) -> value to report, and restores the weights of the epoch with
-    the best val(model)["score"]."""
+    the best val(model)["score"]. With SCALER, backward has to scale the loss as plain_backward does."""
     params = [p for p in model.parameters() if p.requires_grad]
-    opt = torch.optim.Adam(params, lr=LR, betas=(0.91, 0.999), eps=1e-7, **({"fused": True} if CUDA else {}))
+    opt = torch.optim.Adam(params, lr=LR, betas=(0.91, 0.999), eps=1e-7, **({"fused": True} if CUDA and SCALER is None else {}))
     sched = CosinePlateau(opt)
     N = len(Xg)
     nb_full = max(1, N // BATCH)
@@ -192,8 +195,14 @@ def fit(model, step, Xg, Mg, Yg, val, seed, compiled=(), backward=plain_backward
         for b in range(nb):
             idx = order[b * BATCH:(b + 1) * BATCH]
             loss = one(Xg[idx].permute(0, 3, 1, 2).float(), Mg[idx][:, None].float(), Yg[idx])
+            if SCALER is not None:
+                SCALER.unscale_(opt)
             torch.nn.utils.clip_grad_norm_(params, 1.0, foreach=True)
-            opt.step()
+            if SCALER is None:
+                opt.step()
+            else:  # skips the step if a gradient overflowed
+                SCALER.step(opt)
+                SCALER.update()
             acc += loss.detach()
         return float(acc) / nb
 

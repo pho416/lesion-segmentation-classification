@@ -92,6 +92,8 @@ def main(ds, method, seed, out, fold=None):
         print("Reader%s: balanced accuracy %.1f on the validation images with their true masks"
               % (" (shuffled classes)" if shuffled else "", diagnosis_reader.reader_accuracy(reader, Xv, Mv, Yv)), flush=True)
     rule = multitask.COMBINE.get(method)
+    if pr.FP16 and (rule or getattr(model, "diagnosis", None)):
+        raise SystemExit(method + " computes gradients outside the scaled loss: it needs a GPU with bfloat16")
 
     def step(x, m, y):
         with pr.amp():
