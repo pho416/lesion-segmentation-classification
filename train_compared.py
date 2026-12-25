@@ -5,12 +5,15 @@
 method: mtan, mti_net, densemtl, mtanet, mtl_oca, aiw, dynunet, dynunet_pcgrad, dynunet_cagrad,
         dynunet_dice, dynunet_gate, dynunet_dice_gate,
         dynunet_guided, dynunet_diag, dynunet_guided_diag, dynunet_guided_control,
-        v0_<frame>, v1_<frame>, v2_<frame> with frame = effb4, resnet50, convnext, each also with _mscf,
-        v0_effb4_struct, v0_effb4_bright, v0_effb4_invert (BUSI only)
+        v0_<frame>, v1_<frame>, v2_<frame> with frame = effb4, resnet50, convnext, convnext_dino, each also
+        with _mscf (v1 and v2: BUSI only),
+        v0_effb4_struct, v0_effb4_bright, v0_effb4_invert, v0_effb4_strong (BUSI only)
         (multi-task methods);
         unet, att_unet, unet_pp, transunet, swin_unet, missformer, stl_seg, stl_clf,
         dynunet_seg, dynunet_clf (references).
 fold: 0-4, one fold of splits/<dataset>_folds.csv instead of the usual partition (BUSI only).
+BTINET_RAM=1 keeps the training images of the v0, v1 and v2 methods in main memory instead of on the GPU; the batches are
+the same.
 """
 import os
 import sys
@@ -25,8 +28,31 @@ from btinet import evaluation as ev
 from btinet import protocol as pr
 from btinet.common import DATASETS, ROOT, save_json
 from btinet.data import fold_index
-from methods import diagnosis_reader, multitask, references
+from methods import diagnosis_reader, multitask, references, strong_recipe
 from methods.gradient_combination import CombinedBackward
+
+
+class InRam:
+    """A tensor in main memory; the rows asked for are copied to the device."""
+
+    def __init__(self, t):
+        self.t = t
+
+    def __len__(self):
+        return len(self.t)
+
+    def __getitem__(self, i):
+        return self.t[i.cpu()].to(pr.DEV)
+
+
+def training_set(source, d, seed, ram):
+    if not ram:
+        return source.training_set(d, seed)
+    device, pr.DEV = pr.DEV, "cpu"
+    try:
+        return tuple(InRam(t) for t in source.training_set(d, seed))
+    finally:
+        pr.DEV = device
 
 
 def main(ds, method, seed, out, fold=None):
@@ -38,14 +64,17 @@ def main(ds, method, seed, out, fold=None):
     else:
         build, label, tasks = references.build, references.LABEL[method], references.TASKS[method]
     classes = DATASETS[ds]["classes"]
-    needs_healthy = multitask.VARIANT.get(method, {}).get("gate") is not None or method in multitask.ONE_OUTPUT
+    needs_healthy = multitask.VARIANT.get(method, {}).get("gate") is not None or \
+        method in multitask.STRONG or multitask.ONE_OUTPUT.get(method, {}).get("version", 0) > 0
     if needs_healthy and DATASETS[ds]["empty"] != classes[multitask.HEALTHY]:
         raise SystemExit(method + " needs a data set whose first class is the healthy one: BUSI")
     d = pr.load(ds)
     if fold is not None:
         d["IDX"] = fold_index(ds, d["FILES"], fold)
     tr, va, te = (np.asarray(d["IDX"][s]) for s in ("train", "val", "test"))
-    Xg, Mg, Yg = pr.training_set(d, seed)
+    strong = method in multitask.STRONG
+    Xg, Mg, Yg = training_set(strong_recipe if strong else pr, d, seed,
+                              os.environ.get("BTINET_RAM") == "1" and method in multitask.ONE_OUTPUT)
     Xv, Mv, Yv = ev.to_device(d, va)
     print("%s %s seed %d%s | train %d (x4 = %d), val %d, test %d" % (ds, label, seed, "" if fold is None else " fold %d" % fold, len(tr), len(Xg), len(va), len(te)), flush=True)
     model = build(method, len(classes)).to(pr.DEV)
@@ -69,6 +98,8 @@ def main(ds, method, seed, out, fold=None):
             o = model(x)
         if rule:
             return model.task_losses(o, m, y)
+        if strong:
+            return torch.nn.functional.cross_entropy(o["clf_logit"], y) + strong_recipe.mask_loss(o["seg_logit"], m, y == multitask.HEALTHY)
         return model.loss(o, m, y) if hasattr(model, "loss") else pr.task_loss(o, m, y, tasks)
 
     conflict = GradientConflict(model, Xg, Mg, Yg) if hasattr(model, "shared_parameters") and len(tasks) == 2 else None
@@ -79,8 +110,15 @@ def main(ds, method, seed, out, fold=None):
 
     step_c = pr.Compiled(step)
     t0 = time.time()
-    hist, info = pr.fit(model, step_c, Xg, Mg, Yg, val, seed, compiled=(step_c,),
-                        **({"backward": CombinedBackward(model, rule)} if rule else {}))
+    if strong:
+        average = strong_recipe.Average(model)
+        hist, info = pr.fit(model, lambda x, m, y: step_c(*strong_recipe.augment(x, m), y), Xg, Mg, Yg,
+                            lambda _: average.val(lambda mdl: strong_recipe.val_metrics(mdl, Xv, Mv, Yv)), seed,
+                            compiled=(step_c,), backward=average)
+        average.load_best()
+    else:
+        hist, info = pr.fit(model, step_c, Xg, Mg, Yg, val, seed, compiled=(step_c,),
+                            **({"backward": CombinedBackward(model, rule)} if rule else {}))
     del conflict, Xg, Mg, Yg
     pd.DataFrame(hist).to_csv(os.path.join(out, "history.csv"), index=False)
     calib = None

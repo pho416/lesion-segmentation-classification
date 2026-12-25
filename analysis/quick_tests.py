@@ -4,7 +4,7 @@
 
 plain       v0_effb4          the plain U-Net, control of the other three
 structure   v0_effb4_struct   the same network, blind to brightness
-bright      v0_effb4_bright   the same network, random gamma, contrast and brightness in training
+bright      v0_effb4_bright   the same network, random gamma, gain and haze in training
 invert      v0_effb4_invert   as bright, and one image in four turned into its negative
 
 Low contrast: lesions with analysis/contrast.py <= 0.8, a group fixed from the images and their true masks before these

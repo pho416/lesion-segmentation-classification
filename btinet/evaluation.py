@@ -90,7 +90,7 @@ def test_metrics(seg_prob, clf_prob, pred, masks, y, files, classes):
     h = np.array([hd95(masks[i] > 0, seg_prob[i] > THR) if pos[i] else np.nan for i in range(len(y))])
     df = pd.DataFrame({"file": files, "true": [classes[c] for c in y], "pred": [classes[c] for c in pred],
                        "correct": (pred == y).astype(int), "iou": iou, "dice": dice, "hd95": h,
-                       "mask_area": p.mean(1)})
+                       "mask_area": p.mean(1), "true_area": t.mean(1)})
     for k, c in enumerate(classes):
         df["p_" + c] = clf_prob[:, k]
     K = len(classes)

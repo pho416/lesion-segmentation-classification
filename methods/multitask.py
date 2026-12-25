@@ -31,8 +31,10 @@ FRAMES = {e + s: {"encoder": e, "mscf": bool(s)} for e in ENCODER for s in ("", 
 ONE_OUTPUT = {"v%d_%s" % (v, f): {"version": v, **kw} for v in (0, 1, 2) for f, kw in FRAMES.items()}  # methods/one_output.py
 QUICK = {"v0_effb4_struct": {"view": "structure"}, "v0_effb4_bright": {"shift": "bright"}, "v0_effb4_invert": {"shift": "invert"}}
 ONE_OUTPUT.update({m: {**ONE_OUTPUT["v0_effb4"], **kw} for m, kw in QUICK.items()})
+STRONG = {"v0_effb4_strong": "v0_effb4"}  # the same network, trained with methods/strong_recipe.py
+ONE_OUTPUT.update({m: ONE_OUTPUT[base] for m, base in STRONG.items()})
 LABEL.update({m: "%s (%s%s)" % (("Plain U-Net", "One output", "One output, region verified")[kw["version"]], kw["encoder"],
-                               (", MSCF" if kw["mscf"] else "") + "".join(", " + kw[k] for k in ("view", "shift") if kw.get(k))) for m, kw in ONE_OUTPUT.items()})
+                               (", MSCF" if kw["mscf"] else "") + "".join(", " + kw[k] for k in ("view", "shift") if kw.get(k)) + (", strong recipe" if m in STRONG else "")) for m, kw in ONE_OUTPUT.items()})
 SHARED = "tf_efficientnet_b4.aa_in1k"
 
 

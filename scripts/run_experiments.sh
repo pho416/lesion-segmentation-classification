@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # BTI-Net, its ablations and the compared methods on BUSI, BRISC and HAM10000 with seeds 42, 43 and 44.
-#   bash scripts/run_experiments.sh [btinet|ablations|multitask|references|transfer|conflict|diagnosis|folds|frames|versions|quick]   (default: all)
+#   bash scripts/run_experiments.sh [btinet|ablations|multitask|references|transfer|conflict|diagnosis|folds|frames|versions|quick|strong|encoders]   (default: all)
 # transfer: DynU-Net against its two single-task versions only, then the negative-transfer report
 # conflict: the same for DynU-Net with PCGrad and with CAGrad, against the same two single-task versions
 # diagnosis: DynU-Net with mask guidance, with the diagnosis-preserving loss, with both, and the control
@@ -8,6 +8,10 @@
 # frames: the plain U-Net (v0) with three encoders and with MSCF on the five folds of BUSI, then the choice of the frame
 # quick: does DynU-Net rely on darkness (needs the weights of its five folds), then the plain U-Net, the same network
 #        blind to brightness, and with random brightness in training, on the five folds of BUSI
+# strong: the plain U-Net trained as usual and with methods/strong_recipe.py, five folds of BUSI, seed by seed, with
+#        their comparison after each seed
+# encoders [data set...]: the plain U-Net with four pretrained encoders; BUSI on five folds, with the darkness test of each
+#        encoder, BRISC and HAM10000 on their usual partition; a comparison after each data set
 # versions <frame>: v0, v1 and v2 of methods/one_output.py with that frame, then their comparison
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -15,11 +19,12 @@ WHAT="${1:-all}"
 DATASETS="BUSI BRISC HAM10000"
 SEEDS="42 43 44"
 
-fold_runs () {  # fold_runs <method>: the five folds of BUSI, seed 42
-  local k out
+fold_runs () {  # fold_runs <method> [seed]: the five folds of BUSI, seed 42 unless given
+  local k out s="${2:-42}" group=folds
+  [ "$s" = 42 ] || group="folds_seed$s"
   for k in 0 1 2 3 4; do
-    out="results/folds/BUSI/$1/fold$k"
-    [ -f "$out/results.json" ] || python -u train_compared.py BUSI "$1" 42 "$out" "$k"
+    out="results/$group/BUSI/$1/fold$k"
+    [ -f "$out/results.json" ] || python -u train_compared.py BUSI "$1" "$s" "$out" "$k"
   done
 }
 
@@ -78,4 +83,26 @@ if [[ "$WHAT" == quick ]]; then
   python -u -m analysis.darkness_test dynunet || echo "darkness test not done: see the message above"
   for M in v0_effb4 v0_effb4_struct v0_effb4_bright v0_effb4_invert; do fold_runs "$M"; done
   python -u -m analysis.quick_tests
+fi
+if [[ "$WHAT" == strong ]]; then
+  for S in $SEEDS; do
+    for M in v0_effb4 v0_effb4_strong; do fold_runs "$M" "$S"; done
+    python -u -m analysis.compare_strong
+  done
+fi
+if [[ "$WHAT" == encoders ]]; then
+  shift
+  SEEDS=42
+  for D in ${@:-BUSI BRISC HAM10000}; do
+    for E in effb4 resnet50 convnext convnext_dino; do
+      M="v0_$E"
+      if [[ "$D" == BUSI ]]; then
+        fold_runs "$M"
+        [ -f "results/agreement/BUSI_darkness_$M.json" ] || python -u -m analysis.darkness_test "$M"
+      else
+        DATASETS="$D" run encoders "$M" compared
+      fi
+    done
+    python -u -m analysis.compare_encoders
+  done
 fi

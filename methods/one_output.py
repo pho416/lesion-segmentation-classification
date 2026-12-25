@@ -16,7 +16,8 @@ v2  as v1, and the verifier reads the proposed region (the part of m above 0.5) 
 The three verifiers have the same inputs and the same size. In v0 and v1 the region and the ring are replaced by the
 plain average of the same maps, so v2 differs from v1 only in where the verifier looks.
 
-Encoders: EfficientNet-B4, ResNet-50 and ConvNeXt-Tiny, all pretrained on ImageNet-1k. mscf=True puts the residual block
+Encoders: EfficientNet-B4, ResNet-50 and ConvNeXt-Tiny, all pretrained on ImageNet-1k, and ConvNeXt-Tiny as pretrained by
+DINOv3 (analysis/compare_encoders.py). v0 runs on every data set, v1 and v2 need a healthy class. mscf=True puts the residual block
 with multi-scale context fusion of BTI-Net (btinet/model.py) where DynU-Net has CBAM: the three deepest skips and the
 bottleneck.
 
@@ -24,7 +25,7 @@ Two options for the quick tests of "DynU-Net looks for dark regions" (analysis/q
 view="structure"   the network is not given the brightness, only structure(x): how strong the edges are, at two scales,
                    relative to those around them, and how much they share one direction. An image and its negative give
                    the same three maps.
-shift="bright"     each training image gets a random gamma, contrast and brightness. shift="invert": also turned into
+shift="bright"     each training image gets a random gamma, gain and haze. shift="invert": also turned into
                    its negative one time in four. Test images are never changed."""
 import segmentation_models_pytorch as smp
 import torch
@@ -33,7 +34,8 @@ import torch.nn.functional as F
 
 from btinet.model import BN_MOMENTUM, ResidualBlock
 
-ENCODER = {"effb4": "efficientnet-b4", "resnet50": "resnet50", "convnext": "tu-convnext_tiny.fb_in1k"}
+ENCODER = {"effb4": "efficientnet-b4", "resnet50": "resnet50", "convnext": "tu-convnext_tiny.fb_in1k",
+           "convnext_dino": "tu-convnext_tiny.dinov3_lvd1689m"}  # the same network, other pretraining
 MEAN, STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
 REFINED = (2, 3, 4, 5)  # strides 4, 8, 16 and the bottleneck (32), as the CBAM of DynU-Net
 FINE, DEEP = 2, 4  # the verifier reads decoder block 2 (counted from 0; stride 4) and encoder map 4 (stride 16)
@@ -76,15 +78,15 @@ def structure(x):
 
 
 def shift_brightness(x, invert):
-    """x in [0, 255]; one random draw per image."""
+    """x in [0, 255]; one random draw per image. Gamma 0.5 to 2, gain 0.7 to 1.4 and haze up to 0.15: nothing is cut off at
+    black, so the inside of dark lesions keeps its texture. A random contrast around the mean would erase it."""
     u = torch.rand(5, x.shape[0], 1, 1, 1, device=x.device)
-    v = (x / 255).clamp(1e-4, 1) ** torch.exp((2 * u[0] - 1) * 0.7)  # gamma 0.5 to 2
-    mean = v.mean((1, 2, 3), keepdim=True)
-    v = (v - mean) * (0.5 + u[1]) + mean + 0.3 * (u[2] - 0.5)  # contrast 0.5 to 1.5, brightness -0.15 to 0.15
-    v = torch.where(u[3] < 0.8, v, x / 255)  # one image in five stays as it is
+    haze = 0.15 * u[2]
+    v = (x / 255).clamp(1e-4, 1) ** torch.exp((2 * u[0] - 1) * 0.7) * torch.exp((2 * u[1] - 1) * 0.35)
+    v = torch.where(u[3] < 0.8, haze + (1 - haze) * v, x / 255).clamp(0, 1)  # one image in five stays as it is
     if invert:
         v = torch.where(u[4] < 0.25, 1 - v, v)
-    return v.clamp(0, 1) * 255
+    return v * 255
 
 
 def mask_loss(logit, m):
